@@ -364,6 +364,10 @@ if (Test-Path -LiteralPath $policyDir) {
     foreach ($pf in $policyFiles) {
         $rawTemplate = Get-Content -LiteralPath $pf.FullName -Raw -Encoding UTF8
         $renderedJson = $rawTemplate.Replace('{{avdUsersGroupId}}', [string]$usersGroup.id).Replace('{{breakGlassExcludeGroupId}}', [string]$breakGlassGroup.id)
+        if ($renderedJson -match '\{\{[^}]+\}\}') {
+            Write-Verbose "Skipping $($pf.Name): contains unresolved placeholder(s)."
+            continue
+        }
         $policyDef = $renderedJson | ConvertFrom-Json -Depth 20
 
         $baseTitle = [string]$policyDef.displayName

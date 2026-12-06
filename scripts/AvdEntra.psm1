@@ -763,40 +763,36 @@ function Invoke-EntraGraph {
         return Invoke-EntraGraphDryRun -Uri $fullUri -Method $Method -Body $Body
     }
 
+    $token = (& az account get-access-token --resource $baseUri --query accessToken -o tsv 2>&1)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($token | Out-String))) {
+        throw "az account get-access-token --resource $baseUri failed: $($token -join "`n")"
+    }
+    $headers = @{
+        Authorization  = "Bearer $($token.Trim())"
+        'Content-Type' = 'application/json'
+    }
+
     $items = [System.Collections.Generic.List[object]]::new()
     $nextUri = $fullUri
 
     while ($nextUri) {
-        $tempFile = $null
-        try {
-            $azArgs = @('rest', '--method', $Method, '--url', $nextUri, '--output', 'json')
-            if ($null -ne $Body) {
-                $tempFile = [System.IO.Path]::GetTempFileName()
-                $jsonBody = $Body | ConvertTo-Json -Depth 20 -Compress
-                [System.IO.File]::WriteAllText($tempFile, $jsonBody, [System.Text.UTF8Encoding]::new($false))
-                $azArgs += @('--headers', 'Content-Type=application/json', '--body', "@$tempFile")
-            }
-            $rawOutput = & az @azArgs 2>&1
-            if ($LASTEXITCODE -ne 0) {
-                throw "az rest $Method $nextUri failed: $($rawOutput -join "`n")"
-            }
+        $irmParams = @{
+            Method      = $Method
+            Uri         = $nextUri
+            Headers     = $headers
+            ErrorAction = 'Stop'
         }
-        finally {
-            if ($tempFile -and (Test-Path -LiteralPath $tempFile)) {
-                Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
-            }
+        if ($null -ne $Body) {
+            $irmParams['Body'] = ($Body | ConvertTo-Json -Depth 20 -Compress)
         }
+        $parsed = Invoke-RestMethod @irmParams
 
         if ($Method -ne 'GET') {
-            $joined = ($rawOutput | Out-String).Trim()
-            if (-not $joined) { return $null }
-            return ($joined | ConvertFrom-Json -Depth 20)
+            return $parsed
         }
 
-        $joined = ($rawOutput | Out-String).Trim()
-        if (-not $joined) { return @() }
-        $parsed = $joined | ConvertFrom-Json -Depth 20
-        if ($null -ne $parsed -and $parsed.PSObject.Properties['value']) {
+        if ($null -eq $parsed) { return @() }
+        if ($parsed.PSObject.Properties['value']) {
             foreach ($v in @($parsed.value)) {
                 $items.Add($v)
             }
